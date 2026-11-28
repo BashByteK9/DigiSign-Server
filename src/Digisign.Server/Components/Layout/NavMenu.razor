@@ -1,0 +1,24 @@
+<RadzenPanelMenu>
+    <AuthorizeView Roles="CustomerUser">
+        <RadzenPanelMenuItem Text="Dashboard" Path="dashboard" Icon="dashboard" />
+        <RadzenPanelMenuItem Text="Devices" Path="devices" Icon="devices" />
+        <RadzenPanelMenuItem Text="Profile" Path="profile" Icon="person" />
+    </AuthorizeView>
+
+    <AuthorizeView Roles="Admin">
+        <RadzenPanelMenuItem Text="Customers" Path="admin/customers" Icon="group" />
+        <RadzenPanelMenuItem Text="Devices" Path="admin/devices" Icon="devices" />
+        <RadzenPanelMenuItem Text="Licenses" Path="admin/licenses" Icon="key" />
+        <RadzenPanelMenuItem Text="Receipts" Path="admin/receipts" Icon="receipt" />
+        <RadzenPanelMenuItem Text="Audit Log" Path="admin/audit-log" Icon="history" />
+    </AuthorizeView>
+</RadzenPanelMenu>
+
+<AuthorizeView>
+    <Authorized>
+        <form method="post" action="/api/auth/logout" class="rz-p-4">
+            <AntiforgeryToken />
+            <RadzenButton ButtonType="ButtonType.Submit" Text="Sign out" ButtonStyle="ButtonStyle.Light" />
+        </form>
+    </Authorized>
+</AuthorizeView>

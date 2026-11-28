@@ -1,0 +1,17 @@
+@page "/"
+@inject NavigationManager NavigationManager
+@using System.Security.Claims
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    protected override void OnInitialized()
+    {
+        var destination = HttpContext.User.Identity?.IsAuthenticated == true
+            ? (HttpContext.User.IsInRole("Admin") ? "/admin/customers" : "/dashboard")
+            : "/login";
+
+        NavigationManager.NavigateTo(destination);
+    }
+}

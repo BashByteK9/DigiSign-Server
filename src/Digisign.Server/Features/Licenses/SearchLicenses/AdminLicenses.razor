@@ -1,0 +1,295 @@
+@page "/admin/licenses"
+@attribute [Authorize(Policy = "Admin")]
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@using Digisign.Server.Common.Auth
+@using Digisign.Server.Features.Licenses.ApproveLicense
+@using Digisign.Server.Features.Licenses.EditLicenseEndDate
+@using Digisign.Server.Features.Licenses.ReactivateLicense
+@using Digisign.Server.Features.Licenses.RejectLicense
+@using Digisign.Server.Features.Licenses.RevokeLicense
+@using Digisign.Server.Features.Licenses.SuspendLicense
+@inject IMediator Mediator
+@inject NotificationService NotificationService
+@inject DialogService DialogService
+
+<PageTitle>Licenses - Digisign Admin</PageTitle>
+
+<RadzenText TextStyle="TextStyle.H4">Licenses</RadzenText>
+
+<RadzenStack Orientation="Orientation.Horizontal" Gap="1rem" class="rz-mb-4">
+    <RadzenTextBox @bind-Value="_search" Placeholder="Search license key, customer code..." Change="@(_ => _grid!.Reload())" />
+    <RadzenDropDown TValue="string" @bind-Value="_statusFilter" Placeholder="All statuses"
+                    Data="@(new[] { "PendingApproval", "Trial", "Active", "Suspended", "Rejected", "Expired", "Revoked" })" AllowClear="true"
+                    Change="@(_ => _grid!.Reload())" />
+</RadzenStack>
+
+<RadzenDataGrid @ref="_grid" TItem="LicenseListItemDto" LoadData="LoadData" Count="_totalCount"
+                Data="_items" AllowPaging="true" PageSize="10" IsLoading="_isLoading">
+    <Columns>
+        <RadzenDataGridColumn TItem="LicenseListItemDto" Property="CustomerCode" Title="Customer" Width="130px" />
+        <RadzenDataGridColumn TItem="LicenseListItemDto" Property="LicenseKeyValue" Title="Key" Width="170px">
+            <Template Context="data">
+                <span style="white-space:normal; word-break:break-all; font-family:monospace;">@data.LicenseKeyValue</span>
+            </Template>
+        </RadzenDataGridColumn>
+        <RadzenDataGridColumn TItem="LicenseListItemDto" Property="Status" Title="Status" Width="140px">
+            <Template Context="data">
+                <RadzenBadge BadgeStyle="@StatusBadgeStyle(data.Status)" Text="@data.Status" Style="white-space:normal;" />
+            </Template>
+        </RadzenDataGridColumn>
+        <RadzenDataGridColumn TItem="LicenseListItemDto" Property="StartDate" Title="Start date" FormatString="{0:yyyy-MM-dd}" />
+        <RadzenDataGridColumn TItem="LicenseListItemDto" Property="EndDate" Title="Valid until" FormatString="{0:yyyy-MM-dd}" />
+        <RadzenDataGridColumn TItem="LicenseListItemDto" Property="HasActiveDevice" Title="Active device">
+            <Template Context="data">
+                @(data.HasActiveDevice ? "Yes" : "No")
+            </Template>
+        </RadzenDataGridColumn>
+        <RadzenDataGridColumn TItem="LicenseListItemDto" Title="" Sortable="false" Filterable="false" Width="320px">
+            <Template Context="data">
+                <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem" Wrap="FlexWrap.Wrap">
+                    @if (data.Status == "PendingApproval")
+                    {
+                        <RadzenButton Text="Approve" ButtonStyle="ButtonStyle.Success" Size="ButtonSize.Small"
+                                      Click="@(() => ApproveAsync(data))" />
+                        <RadzenButton Text="Reject" ButtonStyle="ButtonStyle.Danger" Size="ButtonSize.Small"
+                                      Click="@(() => RejectAsync(data.Id))" />
+                    }
+                    else if (data.Status is "Trial" or "Active")
+                    {
+                        <RadzenButton Text="Suspend" ButtonStyle="ButtonStyle.Warning" Size="ButtonSize.Small"
+                                      Click="@(() => SuspendAsync(data.Id))" />
+                        <RadzenButton Text="Edit" ButtonStyle="ButtonStyle.Light" Size="ButtonSize.Small"
+                                      Click="@(() => EditEndDateAsync(data))" />
+                        <RadzenButton Text="Revoke" ButtonStyle="ButtonStyle.Danger" Size="ButtonSize.Small"
+                                      Click="@(() => RevokeAsync(data.Id))" />
+                    }
+                    else if (data.Status == "Suspended")
+                    {
+                        <RadzenButton Text="Reactivate" ButtonStyle="ButtonStyle.Success" Size="ButtonSize.Small"
+                                      Click="@(() => ReactivateAsync(data.Id))" />
+                        <RadzenButton Text="Edit" ButtonStyle="ButtonStyle.Light" Size="ButtonSize.Small"
+                                      Click="@(() => EditEndDateAsync(data))" />
+                        <RadzenButton Text="Revoke" ButtonStyle="ButtonStyle.Danger" Size="ButtonSize.Small"
+                                      Click="@(() => RevokeAsync(data.Id))" />
+                    }
+                    else if (data.Status == "Expired")
+                    {
+                        <RadzenButton Text="Edit" ButtonStyle="ButtonStyle.Light" Size="ButtonSize.Small"
+                                      Click="@(() => EditEndDateAsync(data))" />
+                    }
+                </RadzenStack>
+            </Template>
+        </RadzenDataGridColumn>
+    </Columns>
+</RadzenDataGrid>
+
+@code {
+    [CascadingParameter]
+    private Task<Microsoft.AspNetCore.Components.Authorization.AuthenticationState>? AuthStateTask { get; set; }
+
+    private RadzenDataGrid<LicenseListItemDto>? _grid;
+    private IEnumerable<LicenseListItemDto> _items = [];
+    private int _totalCount;
+    private bool _isLoading;
+    private string? _search;
+    private string? _statusFilter;
+
+    // RadzenDataGrid's own automatic first LoadData call doesn't survive the handoff from
+    // static prerendering to the live interactive circuit - force one explicitly instead of
+    // leaving the grid stuck on "No records to display" until the user touches a filter.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await _grid!.Reload();
+        }
+    }
+
+    private async Task LoadData(LoadDataArgs args)
+    {
+        _isLoading = true;
+
+        var result = await Mediator.Send(new SearchLicensesQuery(args.Skip ?? 0, args.Top ?? 10, _search, _statusFilter));
+        if (result.IsSuccess)
+        {
+            _items = result.Value!.Items;
+            _totalCount = result.Value.TotalCount;
+        }
+
+        _isLoading = false;
+    }
+
+    private async Task ApproveAsync(LicenseListItemDto data)
+    {
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var endDate = await DialogService.OpenAsync<LicenseEndDateDialog>("Approve license",
+            new Dictionary<string, object?>
+            {
+                { "CustomerCode", data.CustomerCode },
+                { "StartDate", today },
+                { "ConfirmButtonText", "Approve" }
+            });
+
+        if (endDate is not DateOnly newEndDate)
+        {
+            return;
+        }
+
+        var authState = await AuthStateTask!;
+        var actorUserId = CurrentUserClaims.GetUserId(authState.User);
+
+        var result = await Mediator.Send(new ApproveLicenseCommand(data.Id, actorUserId, newEndDate));
+        if (result.IsSuccess)
+        {
+            await _grid!.Reload();
+            NotificationService.Notify(new NotificationMessage { Severity = NotificationSeverity.Success, Summary = $"License approved - active until {newEndDate:yyyy-MM-dd}" });
+        }
+        else
+        {
+            NotificationService.Notify(new NotificationMessage { Severity = NotificationSeverity.Error, Summary = "Approve failed", Detail = result.ErrorMessage ?? string.Empty });
+        }
+    }
+
+    private async Task EditEndDateAsync(LicenseListItemDto data)
+    {
+        var endDate = await DialogService.OpenAsync<LicenseEndDateDialog>("Edit end date",
+            new Dictionary<string, object?>
+            {
+                { "CustomerCode", data.CustomerCode },
+                { "StartDate", data.StartDate },
+                { "CurrentEndDate", data.EndDate },
+                { "ConfirmButtonText", "Save" }
+            });
+
+        if (endDate is not DateOnly newEndDate)
+        {
+            return;
+        }
+
+        var authState = await AuthStateTask!;
+        var actorUserId = CurrentUserClaims.GetUserId(authState.User);
+
+        var result = await Mediator.Send(new EditLicenseEndDateCommand(data.Id, actorUserId, newEndDate));
+        if (result.IsSuccess)
+        {
+            await _grid!.Reload();
+            NotificationService.Notify(new NotificationMessage { Severity = NotificationSeverity.Success, Summary = $"End date updated to {newEndDate:yyyy-MM-dd}" });
+        }
+        else
+        {
+            NotificationService.Notify(new NotificationMessage { Severity = NotificationSeverity.Error, Summary = "Edit failed", Detail = result.ErrorMessage ?? string.Empty });
+        }
+    }
+
+    private async Task RejectAsync(Guid licenseId)
+    {
+        var confirmed = await DialogService.Confirm("Reject this registration? This cannot be undone.", "Confirm reject",
+            new ConfirmOptions { OkButtonText = "Reject", CancelButtonText = "Cancel" });
+
+        if (confirmed != true)
+        {
+            return;
+        }
+
+        var authState = await AuthStateTask!;
+        var actorUserId = CurrentUserClaims.GetUserId(authState.User);
+
+        var result = await Mediator.Send(new RejectLicenseCommand(licenseId, actorUserId, Reason: null));
+        if (result.IsSuccess)
+        {
+            await _grid!.Reload();
+            NotificationService.Notify(new NotificationMessage { Severity = NotificationSeverity.Success, Summary = "License rejected" });
+        }
+        else
+        {
+            NotificationService.Notify(new NotificationMessage { Severity = NotificationSeverity.Error, Summary = "Reject failed", Detail = result.ErrorMessage ?? string.Empty });
+        }
+    }
+
+    private async Task SuspendAsync(Guid licenseId)
+    {
+        var confirmed = await DialogService.Confirm("Suspend this license? The customer loses access until it is reactivated.", "Confirm suspend",
+            new ConfirmOptions { OkButtonText = "Suspend", CancelButtonText = "Cancel" });
+
+        if (confirmed != true)
+        {
+            return;
+        }
+
+        var authState = await AuthStateTask!;
+        var actorUserId = CurrentUserClaims.GetUserId(authState.User);
+
+        var result = await Mediator.Send(new SuspendLicenseCommand(licenseId, actorUserId, Reason: null));
+        if (result.IsSuccess)
+        {
+            await _grid!.Reload();
+            NotificationService.Notify(new NotificationMessage { Severity = NotificationSeverity.Success, Summary = "License suspended" });
+        }
+        else
+        {
+            NotificationService.Notify(new NotificationMessage { Severity = NotificationSeverity.Error, Summary = "Suspend failed", Detail = result.ErrorMessage ?? string.Empty });
+        }
+    }
+
+    private async Task ReactivateAsync(Guid licenseId)
+    {
+        var confirmed = await DialogService.Confirm("Reactivate this license? The customer regains access immediately.", "Confirm reactivate",
+            new ConfirmOptions { OkButtonText = "Reactivate", CancelButtonText = "Cancel" });
+
+        if (confirmed != true)
+        {
+            return;
+        }
+
+        var authState = await AuthStateTask!;
+        var actorUserId = CurrentUserClaims.GetUserId(authState.User);
+
+        var result = await Mediator.Send(new ReactivateLicenseCommand(licenseId, actorUserId));
+        if (result.IsSuccess)
+        {
+            await _grid!.Reload();
+            NotificationService.Notify(new NotificationMessage { Severity = NotificationSeverity.Success, Summary = "License reactivated" });
+        }
+        else
+        {
+            NotificationService.Notify(new NotificationMessage { Severity = NotificationSeverity.Error, Summary = "Reactivate failed", Detail = result.ErrorMessage ?? string.Empty });
+        }
+    }
+
+    private async Task RevokeAsync(Guid licenseId)
+    {
+        var confirmed = await DialogService.Confirm("Revoke this license? The customer will lose access immediately.", "Confirm revoke",
+            new ConfirmOptions { OkButtonText = "Revoke", CancelButtonText = "Cancel" });
+
+        if (confirmed != true)
+        {
+            return;
+        }
+
+        var authState = await AuthStateTask!;
+        var actorUserId = CurrentUserClaims.GetUserId(authState.User);
+
+        var result = await Mediator.Send(new RevokeLicenseCommand(licenseId, actorUserId));
+        if (result.IsSuccess)
+        {
+            await _grid!.Reload();
+            NotificationService.Notify(new NotificationMessage { Severity = NotificationSeverity.Success, Summary = "License revoked" });
+        }
+        else
+        {
+            NotificationService.Notify(new NotificationMessage { Severity = NotificationSeverity.Error, Summary = "Revoke failed", Detail = result.ErrorMessage ?? string.Empty });
+        }
+    }
+
+    private static BadgeStyle StatusBadgeStyle(string status) => status switch
+    {
+        "PendingApproval" => BadgeStyle.Warning,
+        "Trial" => BadgeStyle.Info,
+        "Active" => BadgeStyle.Success,
+        "Suspended" => BadgeStyle.Warning,
+        "Rejected" => BadgeStyle.Danger,
+        "Expired" => BadgeStyle.Warning,
+        "Revoked" => BadgeStyle.Danger,
+        _ => BadgeStyle.Light
+    };
+}

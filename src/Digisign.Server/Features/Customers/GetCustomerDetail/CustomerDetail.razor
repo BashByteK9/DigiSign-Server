@@ -1,0 +1,178 @@
+@page "/admin/customers/{CustomerId:guid}"
+@attribute [Authorize(Policy = "Admin")]
+@rendermode InteractiveServer
+@using Digisign.Server.Common.Auth
+@using Digisign.Server.Domain.Enums
+@using Digisign.Server.Features.Customers.UpdateCustomerStatus
+@using Digisign.Server.Features.Receipts.CreateReceipt
+@using Digisign.Server.Features.Receipts.ListReceiptsForCustomer
+@inject IMediator Mediator
+@inject NotificationService NotificationService
+
+<PageTitle>Customer detail - Digisign Admin</PageTitle>
+
+@if (_result is null)
+{
+    <RadzenText>Loading...</RadzenText>
+}
+else
+{
+    <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" JustifyContent="JustifyContent.SpaceBetween">
+        <RadzenText TextStyle="TextStyle.H4">@(_result.CompanyName ?? _result.CustomerCode)</RadzenText>
+        <RadzenButton Text="@(_result.Status == "Active" ? "Deactivate" : "Activate")"
+                      ButtonStyle="@(_result.Status == "Active" ? ButtonStyle.Danger : ButtonStyle.Success)"
+                      Click="ToggleStatus" />
+    </RadzenStack>
+
+    <RadzenStack Orientation="Orientation.Horizontal" Wrap="FlexWrap.Wrap" Gap="1rem" class="rz-mt-4">
+        <RadzenCard Style="min-width:220px">
+            <RadzenText TextStyle="TextStyle.Overline">Customer code</RadzenText>
+            <RadzenText TextStyle="TextStyle.Body1">@_result.CustomerCode</RadzenText>
+        </RadzenCard>
+        <RadzenCard Style="min-width:220px">
+            <RadzenText TextStyle="TextStyle.Overline">Status</RadzenText>
+            <RadzenBadge BadgeStyle="@(_result.Status == "Active" ? BadgeStyle.Success : BadgeStyle.Light)" Text="@_result.Status" />
+        </RadzenCard>
+        <RadzenCard Style="min-width:220px">
+            <RadzenText TextStyle="TextStyle.Overline">Email</RadzenText>
+            <RadzenText TextStyle="TextStyle.Body1">@_result.Email</RadzenText>
+        </RadzenCard>
+        <RadzenCard Style="min-width:220px">
+            <RadzenText TextStyle="TextStyle.Overline">License</RadzenText>
+            <RadzenText TextStyle="TextStyle.Body1">@(_result.LicenseStatus ?? "None") @(_result.LicenseEndDate is { } end ? $"(until {end:yyyy-MM-dd})" : "")</RadzenText>
+        </RadzenCard>
+        <RadzenCard Style="min-width:220px">
+            <RadzenText TextStyle="TextStyle.Overline">Devices</RadzenText>
+            <RadzenText TextStyle="TextStyle.Body1">@_result.DeviceCount</RadzenText>
+        </RadzenCard>
+    </RadzenStack>
+
+    <RadzenStack Gap="0.25rem" class="rz-mt-4" Style="max-width:480px">
+        <RadzenText TextStyle="TextStyle.Subtitle2">Address</RadzenText>
+        <RadzenText TextStyle="TextStyle.Body2">@(_result.Address ?? "-")</RadzenText>
+        <RadzenText TextStyle="TextStyle.Subtitle2" class="rz-mt-2">Contact person</RadzenText>
+        <RadzenText TextStyle="TextStyle.Body2">@(_result.ContactPerson ?? "-")</RadzenText>
+        <RadzenText TextStyle="TextStyle.Subtitle2" class="rz-mt-2">Phone</RadzenText>
+        <RadzenText TextStyle="TextStyle.Body2">@(_result.Phone ?? "-")</RadzenText>
+    </RadzenStack>
+
+    <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" JustifyContent="JustifyContent.SpaceBetween" class="rz-mt-4">
+        <RadzenText TextStyle="TextStyle.H6">Receipts</RadzenText>
+        <RadzenButton Text="Record Receipt" Disabled="@(_result.LicenseId is null)" Click="@(() => _showReceiptForm = true)" />
+    </RadzenStack>
+
+    @if (_showReceiptForm)
+    {
+        <RadzenCard class="rz-my-4" Style="max-width:480px">
+            <RadzenTemplateForm TItem="ReceiptFormModel" Data="_receiptModel" Submit="OnReceiptSubmit">
+                <RadzenStack Gap="1rem">
+                    <RadzenFormField Text="Amount">
+                        <RadzenNumeric @bind-Value="_receiptModel.Amount" Name="Amount" Min="0" />
+                    </RadzenFormField>
+                    <RadzenFormField Text="Receipt date">
+                        <RadzenDatePicker @bind-Value="_receiptModel.ReceiptDate" Name="ReceiptDate" DateFormat="yyyy-MM-dd" />
+                    </RadzenFormField>
+                    <RadzenFormField Text="Reference number">
+                        <RadzenTextBox @bind-Value="_receiptModel.ReferenceNumber" Name="ReferenceNumber" />
+                    </RadzenFormField>
+                    <RadzenRequiredValidator Component="ReferenceNumber" Text="Reference number is required" />
+                    <RadzenFormField Text="Payment mode">
+                        <RadzenDropDown @bind-Value="_receiptModel.PaymentMode" Data="Enum.GetValues<PaymentMode>()" Name="PaymentMode" />
+                    </RadzenFormField>
+                    <RadzenFormField Text="Remarks">
+                        <RadzenTextArea @bind-Value="_receiptModel.Remarks" Name="Remarks" />
+                    </RadzenFormField>
+                    <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem">
+                        <RadzenButton ButtonType="ButtonType.Submit" Text="Save" />
+                        <RadzenButton Text="Cancel" ButtonStyle="ButtonStyle.Light" Click="@(() => _showReceiptForm = false)" />
+                    </RadzenStack>
+                </RadzenStack>
+            </RadzenTemplateForm>
+        </RadzenCard>
+    }
+
+    <RadzenDataGrid TItem="ReceiptListItemDto" Data="_receipts" AllowPaging="true" PageSize="5" class="rz-mt-2">
+        <Columns>
+            <RadzenDataGridColumn TItem="ReceiptListItemDto" Property="ReceiptDate" Title="Date" FormatString="{0:yyyy-MM-dd}" />
+            <RadzenDataGridColumn TItem="ReceiptListItemDto" Property="Amount" Title="Amount" FormatString="{0:C}" />
+            <RadzenDataGridColumn TItem="ReceiptListItemDto" Property="ReferenceNumber" Title="Reference" />
+            <RadzenDataGridColumn TItem="ReceiptListItemDto" Property="PaymentMode" Title="Mode" />
+        </Columns>
+    </RadzenDataGrid>
+}
+
+@code {
+    [Parameter]
+    public Guid CustomerId { get; set; }
+
+    [CascadingParameter]
+    private Task<Microsoft.AspNetCore.Components.Authorization.AuthenticationState>? AuthStateTask { get; set; }
+
+    private CustomerDetailResult? _result;
+    private List<ReceiptListItemDto> _receipts = [];
+    private bool _showReceiptForm;
+    private ReceiptFormModel _receiptModel = new();
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        var result = await Mediator.Send(new GetCustomerDetailQuery(CustomerId));
+        _result = result.Value;
+
+        var receiptsResult = await Mediator.Send(new ListReceiptsForCustomerQuery(CustomerId, null, 0, 50));
+        _receipts = receiptsResult.Value?.Items ?? [];
+    }
+
+    private async Task ToggleStatus()
+    {
+        var authState = await AuthStateTask!;
+        var actorUserId = CurrentUserClaims.GetUserId(authState.User);
+        var newStatus = _result!.Status == "Active" ? CustomerStatus.Inactive : CustomerStatus.Active;
+
+        var result = await Mediator.Send(new UpdateCustomerStatusCommand(CustomerId, newStatus, actorUserId));
+        if (result.IsSuccess)
+        {
+            await LoadAsync();
+        }
+        else
+        {
+            NotificationService.Notify(new NotificationMessage { Severity = NotificationSeverity.Error, Summary = "Update failed", Detail = result.ErrorMessage ?? string.Empty });
+        }
+    }
+
+    private async Task OnReceiptSubmit(ReceiptFormModel model)
+    {
+        var authState = await AuthStateTask!;
+        var actorUserId = CurrentUserClaims.GetUserId(authState.User);
+
+        var result = await Mediator.Send(new CreateReceiptCommand(
+            CustomerId, _result!.LicenseId, model.Amount, DateOnly.FromDateTime(model.ReceiptDate ?? DateTime.UtcNow),
+            model.ReferenceNumber, model.PaymentMode, model.Remarks, actorUserId));
+
+        if (result.IsSuccess)
+        {
+            _showReceiptForm = false;
+            _receiptModel = new ReceiptFormModel();
+            await LoadAsync();
+
+            var summary = result.Value!.LicenseUpgraded
+                ? $"Receipt recorded - license upgraded to Active until {result.Value.NewLicenseEndDate:yyyy-MM-dd}"
+                : "Receipt recorded";
+            NotificationService.Notify(new NotificationMessage { Severity = NotificationSeverity.Success, Summary = summary });
+        }
+        else
+        {
+            NotificationService.Notify(new NotificationMessage { Severity = NotificationSeverity.Error, Summary = "Failed to record receipt", Detail = result.ErrorMessage ?? string.Empty });
+        }
+    }
+
+    public class ReceiptFormModel
+    {
+        public decimal Amount { get; set; }
+        public DateTime? ReceiptDate { get; set; } = DateTime.UtcNow;
+        public string ReferenceNumber { get; set; } = string.Empty;
+        public PaymentMode PaymentMode { get; set; } = PaymentMode.BankTransfer;
+        public string? Remarks { get; set; }
+    }
+}

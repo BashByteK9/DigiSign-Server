@@ -1,0 +1,83 @@
+@page "/profile"
+@attribute [Authorize(Policy = "CustomerUser")]
+@rendermode InteractiveServer
+@using Digisign.Server.Common.Auth
+@inject IMediator Mediator
+@inject NotificationService NotificationService
+
+<PageTitle>Profile - Digisign</PageTitle>
+
+<RadzenText TextStyle="TextStyle.H4">Profile</RadzenText>
+
+@if (_model is not null)
+{
+    <RadzenTemplateForm TItem="ProfileFormModel" Data="_model" Submit="OnSubmit">
+        <RadzenStack Gap="1rem" Style="max-width:480px">
+            <RadzenFormField Text="Email">
+                <RadzenTextBox Value="@_model.Email" Disabled="true" />
+            </RadzenFormField>
+            <RadzenFormField Text="Company name">
+                <RadzenTextBox @bind-Value="_model.CompanyName" Name="CompanyName" />
+            </RadzenFormField>
+            <RadzenFormField Text="Address">
+                <RadzenTextBox @bind-Value="_model.Address" Name="Address" />
+            </RadzenFormField>
+            <RadzenFormField Text="Contact person">
+                <RadzenTextBox @bind-Value="_model.ContactPerson" Name="ContactPerson" />
+            </RadzenFormField>
+            <RadzenFormField Text="Phone">
+                <RadzenTextBox @bind-Value="_model.Phone" Name="Phone" />
+            </RadzenFormField>
+            <RadzenButton ButtonType="ButtonType.Submit" Text="Save" />
+        </RadzenStack>
+    </RadzenTemplateForm>
+}
+
+@code {
+    [CascadingParameter]
+    private Task<Microsoft.AspNetCore.Components.Authorization.AuthenticationState>? AuthStateTask { get; set; }
+
+    private Guid _customerId;
+    private Guid _userId;
+    private ProfileFormModel? _model;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var authState = await AuthStateTask!;
+        _customerId = CurrentUserClaims.GetCustomerId(authState.User)!.Value;
+        _userId = CurrentUserClaims.GetUserId(authState.User);
+
+        var result = await Mediator.Send(new GetCustomerProfileQuery(_customerId));
+        if (result.IsSuccess)
+        {
+            var profile = result.Value!;
+            _model = new ProfileFormModel
+            {
+                Email = profile.Email,
+                CompanyName = profile.CompanyName,
+                Address = profile.Address,
+                ContactPerson = profile.ContactPerson,
+                Phone = profile.Phone
+            };
+        }
+    }
+
+    private async Task OnSubmit(ProfileFormModel model)
+    {
+        var result = await Mediator.Send(new UpdateCustomerProfileCommand(
+            _customerId, model.CompanyName, model.Address, model.ContactPerson, model.Phone, _userId));
+
+        NotificationService.Notify(result.IsSuccess
+            ? new NotificationMessage { Severity = NotificationSeverity.Success, Summary = "Profile updated" }
+            : new NotificationMessage { Severity = NotificationSeverity.Error, Summary = "Update failed", Detail = result.ErrorMessage ?? string.Empty });
+    }
+
+    public class ProfileFormModel
+    {
+        public string Email { get; set; } = string.Empty;
+        public string? CompanyName { get; set; }
+        public string? Address { get; set; }
+        public string? ContactPerson { get; set; }
+        public string? Phone { get; set; }
+    }
+}

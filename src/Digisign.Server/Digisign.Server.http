@@ -1,0 +1,96 @@
+@host = http://localhost:5266
+@licenseKey = LIC-CHANGE-ME
+@deviceFingerprint = TEST-DEVICE-0001
+
+### 1. Bootstrap a device JWT from a license key + device fingerprint
+POST {{host}}/api/device/token
+Content-Type: application/json
+
+{
+  "licenseKeyValue": "{{licenseKey}}",
+  "deviceFingerprint": "{{deviceFingerprint}}",
+  "deviceName": "TEST-LAPTOP",
+  "userName": "tester"
+}
+
+### -> copy accessToken/refreshToken from the response into the variables below
+@accessToken = PASTE_ACCESS_TOKEN_HERE
+@refreshToken = PASTE_REFRESH_TOKEN_HERE
+
+### 2. Validate license status for this device (before activation: NotActivated)
+POST {{host}}/api/licenses/validate
+Content-Type: application/json
+Authorization: Bearer {{accessToken}}
+
+{
+  "licenseKeyValue": "{{licenseKey}}",
+  "deviceFingerprint": "{{deviceFingerprint}}"
+}
+
+### 3. Activate the license on this device
+POST {{host}}/api/licenses/activate
+Content-Type: application/json
+Authorization: Bearer {{accessToken}}
+
+{
+  "licenseKeyValue": "{{licenseKey}}",
+  "deviceFingerprint": "{{deviceFingerprint}}"
+}
+
+### 4. Validate again (now Valid)
+POST {{host}}/api/licenses/validate
+Content-Type: application/json
+Authorization: Bearer {{accessToken}}
+
+{
+  "licenseKeyValue": "{{licenseKey}}",
+  "deviceFingerprint": "{{deviceFingerprint}}"
+}
+
+### 5. Deactivate
+POST {{host}}/api/licenses/deactivate
+Content-Type: application/json
+Authorization: Bearer {{accessToken}}
+
+{
+  "licenseKeyValue": "{{licenseKey}}",
+  "deviceFingerprint": "{{deviceFingerprint}}"
+}
+
+### 6. Refresh the device token (rotates the refresh token)
+POST {{host}}/api/device/token/refresh
+Content-Type: application/json
+
+{
+  "refreshToken": "{{refreshToken}}"
+}
+
+### 7. Reusing the now-revoked refresh token must fail (401, reuse-detection)
+POST {{host}}/api/device/token/refresh
+Content-Type: application/json
+
+{
+  "refreshToken": "{{refreshToken}}"
+}
+
+### --- Portal auth (form posts, cookie-based - easier to exercise from a browser than here) ---
+
+### 8. Portal login (requires a valid antiforgery token from GET /login's rendered form)
+# POST {{host}}/api/auth/login
+# Content-Type: application/x-www-form-urlencoded
+#
+# __RequestVerificationToken=...&email=admin@digisign.local&password=...
+
+### 9. Record a receipt as admin (requires an authenticated Admin cookie session)
+# POST {{host}}/api/admin/receipts
+# Content-Type: application/json
+# Cookie: Digisign.Portal=...
+#
+# {
+#   "customerId": "00000000-0000-0000-0000-000000000000",
+#   "licenseId": "00000000-0000-0000-0000-000000000000",
+#   "amount": 12000,
+#   "receiptDate": "2026-08-11",
+#   "referenceNumber": "RCPT-0001",
+#   "paymentMode": "BankTransfer"
+# }

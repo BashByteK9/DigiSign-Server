@@ -1,0 +1,7 @@
+@* MainLayout has no @rendermode of its own, so a <RadzenComponents /> embedded directly in it
+   never ends up in the same live circuit boundary as an interactive page - NotificationService
+   and DialogService calls silently no-op (no exception, no render) because nothing is actually
+   listening. Wrapping the host in its own explicit interactive island fixes it. *@
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+
+<RadzenComponents />

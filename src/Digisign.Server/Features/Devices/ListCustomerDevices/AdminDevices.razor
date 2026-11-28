@@ -1,0 +1,100 @@
+@page "/admin/devices"
+@attribute [Authorize(Policy = "Admin")]
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@using Digisign.Server.Common.Auth
+@using Digisign.Server.Features.Licenses.DeactivateLicenseOnDevice
+@inject IMediator Mediator
+@inject NotificationService NotificationService
+@inject DialogService DialogService
+
+<PageTitle>Devices - Digisign Admin</PageTitle>
+
+<RadzenText TextStyle="TextStyle.H4">Devices</RadzenText>
+
+<RadzenStack Orientation="Orientation.Horizontal" Gap="1rem" class="rz-mb-4">
+    <RadzenTextBox @bind-Value="_search" Placeholder="Search fingerprint, name, customer code..." Change="@(_ => _grid!.Reload())" />
+</RadzenStack>
+
+<RadzenDataGrid @ref="_grid" TItem="DeviceListItemDto" LoadData="LoadData" Count="_totalCount"
+                Data="_items" AllowPaging="true" PageSize="10" IsLoading="_isLoading">
+    <Columns>
+        <RadzenDataGridColumn TItem="DeviceListItemDto" Property="CustomerCode" Title="Customer" />
+        <RadzenDataGridColumn TItem="DeviceListItemDto" Property="DeviceName" Title="Name" />
+        <RadzenDataGridColumn TItem="DeviceListItemDto" Property="DeviceFingerprint" Title="Fingerprint" />
+        <RadzenDataGridColumn TItem="DeviceListItemDto" Property="UserName" Title="Machine user" />
+        <RadzenDataGridColumn TItem="DeviceListItemDto" Title="License">
+            <Template Context="data">
+                <RadzenBadge BadgeStyle="@(data.ActiveLicenseId is not null ? BadgeStyle.Success : BadgeStyle.Light)"
+                             Text="@(data.ActiveLicenseId is not null ? "Active" : "Not activated")" />
+            </Template>
+        </RadzenDataGridColumn>
+        <RadzenDataGridColumn TItem="DeviceListItemDto" Property="RegistrationDate" Title="Registered" FormatString="{0:yyyy-MM-dd}" />
+        <RadzenDataGridColumn TItem="DeviceListItemDto" Title="" Sortable="false" Filterable="false" Width="140px">
+            <Template Context="data">
+                <RadzenButton Text="Force Deactivate" ButtonStyle="ButtonStyle.Warning" Size="ButtonSize.Small"
+                              Disabled="@(data.ActiveLicenseId is null)" Click="@(() => ForceDeactivateAsync(data))" />
+            </Template>
+        </RadzenDataGridColumn>
+    </Columns>
+</RadzenDataGrid>
+
+@code {
+    [CascadingParameter]
+    private Task<Microsoft.AspNetCore.Components.Authorization.AuthenticationState>? AuthStateTask { get; set; }
+
+    private RadzenDataGrid<DeviceListItemDto>? _grid;
+    private IEnumerable<DeviceListItemDto> _items = [];
+    private int _totalCount;
+    private bool _isLoading;
+    private string? _search;
+
+    // RadzenDataGrid's own automatic first LoadData call doesn't survive the handoff from
+    // static prerendering to the live interactive circuit - force one explicitly instead of
+    // leaving the grid stuck on "No records to display" until the user touches a filter.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await _grid!.Reload();
+        }
+    }
+
+    private async Task LoadData(LoadDataArgs args)
+    {
+        _isLoading = true;
+
+        var result = await Mediator.Send(new ListDevicesQuery(null, _search, args.Skip ?? 0, args.Top ?? 10));
+        if (result.IsSuccess)
+        {
+            _items = result.Value!.Items;
+            _totalCount = result.Value.TotalCount;
+        }
+
+        _isLoading = false;
+    }
+
+    private async Task ForceDeactivateAsync(DeviceListItemDto device)
+    {
+        var confirmed = await DialogService.Confirm($"Force-deactivate device '{device.DeviceName ?? device.DeviceFingerprint}'?", "Confirm",
+            new ConfirmOptions { OkButtonText = "Deactivate", CancelButtonText = "Cancel" });
+
+        if (confirmed != true || device.ActiveLicenseId is null)
+        {
+            return;
+        }
+
+        var authState = await AuthStateTask!;
+        var actorUserId = CurrentUserClaims.GetUserId(authState.User);
+
+        var result = await Mediator.Send(new DeactivateLicenseOnDeviceCommand(device.ActiveLicenseId.Value, device.Id, actorUserId, ForcedByAdmin: true));
+        if (result.IsSuccess)
+        {
+            await _grid!.Reload();
+            NotificationService.Notify(new NotificationMessage { Severity = NotificationSeverity.Success, Summary = "Device deactivated" });
+        }
+        else
+        {
+            NotificationService.Notify(new NotificationMessage { Severity = NotificationSeverity.Error, Summary = "Deactivation failed", Detail = result.ErrorMessage ?? string.Empty });
+        }
+    }
+}

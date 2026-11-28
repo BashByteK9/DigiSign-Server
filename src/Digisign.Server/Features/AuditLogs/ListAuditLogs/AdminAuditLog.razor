@@ -1,0 +1,86 @@
+@page "/admin/audit-log"
+@attribute [Authorize(Policy = "Admin")]
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@inject IMediator Mediator
+
+<PageTitle>Audit Log - Digisign Admin</PageTitle>
+
+<RadzenText TextStyle="TextStyle.H4">Audit Log</RadzenText>
+
+<RadzenStack Orientation="Orientation.Horizontal" Gap="1rem" class="rz-mb-4" Wrap="FlexWrap.Wrap">
+    <RadzenDropDown TValue="string" @bind-Value="_entityName" Placeholder="All entities"
+                    Data="@(new[] { "Customer", "License", "Device", "Receipt" })" AllowClear="true"
+                    Change="@(_ => _grid!.Reload())" />
+    <RadzenTextBox @bind-Value="_action" Placeholder="Action contains..." Change="@(_ => _grid!.Reload())" />
+    <RadzenDatePicker @bind-Value="_fromDate" Placeholder="From date" DateFormat="yyyy-MM-dd" Change="@(_ => _grid!.Reload())" />
+    <RadzenDatePicker @bind-Value="_toDate" Placeholder="To date" DateFormat="yyyy-MM-dd" Change="@(_ => _grid!.Reload())" />
+</RadzenStack>
+
+<RadzenDataGrid @ref="_grid" TItem="AuditLogItemDto" LoadData="LoadData" Count="_totalCount"
+                Data="_items" AllowPaging="true" PageSize="15" IsLoading="_isLoading">
+    <Columns>
+        <RadzenDataGridColumn TItem="AuditLogItemDto" Property="PerformedAt" Title="When" FormatString="{0:yyyy-MM-dd HH:mm}" />
+        <RadzenDataGridColumn TItem="AuditLogItemDto" Property="CustomerCode" Title="Customer" />
+        <RadzenDataGridColumn TItem="AuditLogItemDto" Property="EntityName" Title="Entity" />
+        <RadzenDataGridColumn TItem="AuditLogItemDto" Property="Action" Title="Action">
+            <Template Context="data">
+                <RadzenBadge BadgeStyle="@ActionBadgeStyle(data.Action)" Text="@data.Action" />
+            </Template>
+        </RadzenDataGridColumn>
+        <RadzenDataGridColumn TItem="AuditLogItemDto" Property="Details" Title="Details" />
+    </Columns>
+</RadzenDataGrid>
+
+@code {
+    private RadzenDataGrid<AuditLogItemDto>? _grid;
+    private IEnumerable<AuditLogItemDto> _items = [];
+    private int _totalCount;
+    private bool _isLoading;
+    private string? _entityName;
+    private string? _action;
+    private DateTime? _fromDate;
+    private DateTime? _toDate;
+
+    // RadzenDataGrid's own automatic first LoadData call doesn't survive the handoff from
+    // static prerendering to the live interactive circuit - force one explicitly instead of
+    // leaving the grid stuck on "No records to display" until the user touches a filter.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await _grid!.Reload();
+        }
+    }
+
+    private async Task LoadData(LoadDataArgs args)
+    {
+        _isLoading = true;
+
+        var result = await Mediator.Send(new ListAuditLogsQuery(
+            args.Skip ?? 0,
+            args.Top ?? 15,
+            _entityName,
+            _action,
+            null,
+            _fromDate is { } from ? DateOnly.FromDateTime(from) : null,
+            _toDate is { } to ? DateOnly.FromDateTime(to) : null));
+
+        if (result.IsSuccess)
+        {
+            _items = result.Value!.Items;
+            _totalCount = result.Value.TotalCount;
+        }
+
+        _isLoading = false;
+    }
+
+    private static BadgeStyle ActionBadgeStyle(string action) => action switch
+    {
+        "Created" => BadgeStyle.Info,
+        "Activated" => BadgeStyle.Success,
+        "UpgradedToPaid" => BadgeStyle.Success,
+        "Deactivated" or "ForceDeactivated" => BadgeStyle.Warning,
+        "Revoked" or "Expired" => BadgeStyle.Danger,
+        _ => BadgeStyle.Light
+    };
+}

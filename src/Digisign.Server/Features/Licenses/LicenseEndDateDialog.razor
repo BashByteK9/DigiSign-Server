@@ -1,0 +1,64 @@
+@inject DialogService DialogService
+
+<RadzenStack Gap="1rem" Style="min-width:380px">
+    <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem">
+        <RadzenText TextStyle="TextStyle.Body2" class="rz-color-text-secondary">Customer</RadzenText>
+        <RadzenText TextStyle="TextStyle.Body2">@CustomerCode</RadzenText>
+    </RadzenStack>
+    <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem">
+        <RadzenText TextStyle="TextStyle.Body2" class="rz-color-text-secondary">Start date</RadzenText>
+        <RadzenText TextStyle="TextStyle.Body2">@StartDate.ToString("yyyy-MM-dd")</RadzenText>
+    </RadzenStack>
+    <RadzenFormField Text="End date">
+        <RadzenDatePicker @bind-Value="_endDate" DateFormat="yyyy-MM-dd" Name="EndDate" />
+    </RadzenFormField>
+    @if (_error is not null)
+    {
+        <RadzenText TextStyle="TextStyle.Caption" class="rz-color-danger">@_error</RadzenText>
+    }
+    <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem" JustifyContent="JustifyContent.End">
+        <RadzenButton Text="Cancel" ButtonStyle="ButtonStyle.Light" Click="@(() => DialogService.Close(null))" />
+        <RadzenButton Text="@ConfirmButtonText" Click="Confirm" />
+    </RadzenStack>
+</RadzenStack>
+
+@code {
+    [Parameter]
+    public string CustomerCode { get; set; } = string.Empty;
+
+    [Parameter]
+    public DateOnly StartDate { get; set; }
+
+    [Parameter]
+    public DateOnly? CurrentEndDate { get; set; }
+
+    [Parameter]
+    public string ConfirmButtonText { get; set; } = "Save";
+
+    private DateTime? _endDate;
+    private string? _error;
+
+    protected override void OnInitialized()
+    {
+        _endDate = CurrentEndDate?.ToDateTime(TimeOnly.MinValue);
+    }
+
+    private void Confirm()
+    {
+        if (_endDate is null)
+        {
+            _error = "Pick an end date.";
+            return;
+        }
+
+        var endDate = DateOnly.FromDateTime(_endDate.Value);
+        if (endDate <= StartDate)
+        {
+            _error = "End date must be after the start date.";
+            return;
+        }
+
+        _error = null;
+        DialogService.Close(endDate);
+    }
+}

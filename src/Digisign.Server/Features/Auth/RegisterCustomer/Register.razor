@@ -1,0 +1,47 @@
+@page "/register"
+@layout Digisign.Server.Components.Layout.AuthLayout
+@attribute [AllowAnonymous]
+
+<PageTitle>Register - Digisign</PageTitle>
+
+<h3>Create your account</h3>
+
+@if (ErrorMessage is not null)
+{
+    <div class="alert alert-danger">@ErrorMessage</div>
+}
+
+<form method="post" action="/api/auth/register">
+    <AntiforgeryToken />
+
+    <div class="mb-3">
+        <label class="form-label">Company name (optional)</label>
+        <input type="text" name="companyName" class="form-control" />
+    </div>
+    <div class="mb-3">
+        <label class="form-label">Contact person</label>
+        <input type="text" name="contactPerson" class="form-control" />
+    </div>
+    <div class="mb-3">
+        <label class="form-label">Email</label>
+        <input type="email" name="email" class="form-control" required autofocus />
+    </div>
+    <div class="mb-3">
+        <label class="form-label">Phone</label>
+        <input type="tel" name="phone" class="form-control" />
+    </div>
+    <div class="mb-3">
+        <label class="form-label">Password</label>
+        <input type="password" name="password" class="form-control" required minlength="8" />
+    </div>
+    <button type="submit" class="btn btn-primary w-100">Create account</button>
+</form>
+
+<p class="mt-3 mb-0">Already have an account? <a href="/login">Sign in</a></p>
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    private string? ErrorMessage => HttpContext.Request.Query.TryGetValue("error", out var value) ? value.ToString() : null;
+}

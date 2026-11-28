@@ -1,0 +1,41 @@
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: digisign_app
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: digisign
+    volumes:
+      - digisign-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U digisign_app -d digisign"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__Default: "Host=postgres;Port=5432;Database=digisign;Username=digisign_app;Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}"
+      Jwt__Issuer: Digisign-Server
+      Jwt__Audience: Digisign-Clients
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:?set JWT_SIGNING_KEY in .env, min 32 random bytes}
+      Seed__AdminEmail: ${SEED_ADMIN_EMAIL:-admin@digisign.local}
+      Seed__AdminPassword: ${SEED_ADMIN_PASSWORD:?set SEED_ADMIN_PASSWORD in .env}
+      PartnerApi__ApiKey: ${PARTNER_API_KEY:?set PARTNER_API_KEY in .env}
+    ports:
+      - "8080:8080"
+    volumes:
+      - digisign-dataprotection-keys:/data/keys
+
+volumes:
+  digisign-postgres-data:
+  digisign-dataprotection-keys:

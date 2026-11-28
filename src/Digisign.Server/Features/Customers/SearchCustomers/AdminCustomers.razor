@@ -1,0 +1,77 @@
+@page "/admin/customers"
+@attribute [Authorize(Policy = "Admin")]
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@inject IMediator Mediator
+@inject NavigationManager NavigationManager
+
+<PageTitle>Customers - Digisign Admin</PageTitle>
+
+<RadzenText TextStyle="TextStyle.H4">Customers</RadzenText>
+
+<RadzenStack Orientation="Orientation.Horizontal" Gap="1rem" class="rz-mb-4">
+    <RadzenTextBox @bind-Value="_search" Placeholder="Search company, email, code..." Change="@(_ => _grid!.Reload())" />
+    <RadzenDropDown TValue="string" @bind-Value="_statusFilter" Placeholder="All statuses"
+                    Data="@(new[] { "Active", "Inactive" })" AllowClear="true"
+                    Change="@(_ => _grid!.Reload())" />
+</RadzenStack>
+
+<RadzenDataGrid @ref="_grid" TItem="CustomerListItemDto" LoadData="LoadData" Count="_totalCount"
+                Data="_items" AllowPaging="true" AllowSorting="true" PageSize="10" IsLoading="_isLoading">
+    <Columns>
+        <RadzenDataGridColumn TItem="CustomerListItemDto" Property="CustomerCode" Title="Code" />
+        <RadzenDataGridColumn TItem="CustomerListItemDto" Property="CompanyName" Title="Company" />
+        <RadzenDataGridColumn TItem="CustomerListItemDto" Property="Email" Title="Email" />
+        <RadzenDataGridColumn TItem="CustomerListItemDto" Property="Status" Title="Status">
+            <Template Context="data">
+                <RadzenBadge BadgeStyle="@(data.Status == "Active" ? BadgeStyle.Success : BadgeStyle.Light)" Text="@data.Status" />
+            </Template>
+        </RadzenDataGridColumn>
+        <RadzenDataGridColumn TItem="CustomerListItemDto" Property="Created" Title="Registered" FormatString="{0:yyyy-MM-dd}" />
+        <RadzenDataGridColumn TItem="CustomerListItemDto" Title="" Sortable="false" Filterable="false" Width="100px">
+            <Template Context="data">
+                <RadzenButton Text="View" ButtonStyle="ButtonStyle.Light" Size="ButtonSize.Small"
+                              Click="@(() => NavigationManager.NavigateTo($"/admin/customers/{data.Id}"))" />
+            </Template>
+        </RadzenDataGridColumn>
+    </Columns>
+</RadzenDataGrid>
+
+@code {
+    private RadzenDataGrid<CustomerListItemDto>? _grid;
+    private IEnumerable<CustomerListItemDto> _items = [];
+    private int _totalCount;
+    private bool _isLoading;
+    private string? _search;
+    private string? _statusFilter;
+
+    // RadzenDataGrid's own automatic first LoadData call doesn't survive the handoff from
+    // static prerendering to the live interactive circuit - force one explicitly instead of
+    // leaving the grid stuck on "No records to display" until the user touches a filter.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await _grid!.Reload();
+        }
+    }
+
+    private async Task LoadData(LoadDataArgs args)
+    {
+        _isLoading = true;
+
+        var result = await Mediator.Send(new SearchCustomersQuery(
+            args.Skip ?? 0,
+            args.Top ?? 10,
+            _search,
+            _statusFilter,
+            args.OrderBy));
+
+        if (result.IsSuccess)
+        {
+            _items = result.Value!.Items;
+            _totalCount = result.Value.TotalCount;
+        }
+
+        _isLoading = false;
+    }
+}

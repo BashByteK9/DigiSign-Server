@@ -1,0 +1,162 @@
+@page "/devices"
+@attribute [Authorize(Policy = "CustomerUser")]
+@rendermode InteractiveServer
+@using Digisign.Server.Common.Auth
+@using Digisign.Server.Features.Customers.GetCustomerDashboard
+@using Digisign.Server.Features.Devices.RegisterDevice
+@using Digisign.Server.Features.Licenses.ActivateLicenseOnDevice
+@using Digisign.Server.Features.Licenses.DeactivateLicenseOnDevice
+@inject IMediator Mediator
+@inject NotificationService NotificationService
+
+<PageTitle>Devices - Digisign</PageTitle>
+
+<RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" JustifyContent="JustifyContent.SpaceBetween">
+    <RadzenText TextStyle="TextStyle.H4">Devices</RadzenText>
+    <RadzenButton Text="Register Device" Click="@(() => _showForm = true)" />
+</RadzenStack>
+
+@if (_showForm)
+{
+    <RadzenCard class="rz-my-4" Style="max-width:480px">
+        <RadzenTemplateForm TItem="RegisterDeviceFormModel" Data="_formModel" Submit="OnRegisterSubmit">
+            <RadzenStack Gap="1rem">
+                <RadzenFormField Text="Device fingerprint / ID">
+                    <RadzenTextBox @bind-Value="_formModel.DeviceFingerprint" Name="DeviceFingerprint" />
+                </RadzenFormField>
+                <RadzenRequiredValidator Component="DeviceFingerprint" Text="Device fingerprint is required" />
+                <RadzenFormField Text="Device name">
+                    <RadzenTextBox @bind-Value="_formModel.DeviceName" Name="DeviceName" />
+                </RadzenFormField>
+                <RadzenFormField Text="Machine user name">
+                    <RadzenTextBox @bind-Value="_formModel.UserName" Name="UserName" />
+                </RadzenFormField>
+                <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem">
+                    <RadzenButton ButtonType="ButtonType.Submit" Text="Save" />
+                    <RadzenButton Text="Cancel" ButtonStyle="ButtonStyle.Light" Click="@(() => _showForm = false)" />
+                </RadzenStack>
+            </RadzenStack>
+        </RadzenTemplateForm>
+    </RadzenCard>
+}
+
+<RadzenDataGrid TItem="DeviceListItemDto" Data="_items" AllowPaging="true" PageSize="10" class="rz-mt-4">
+    <Columns>
+        <RadzenDataGridColumn TItem="DeviceListItemDto" Property="DeviceName" Title="Name" />
+        <RadzenDataGridColumn TItem="DeviceListItemDto" Property="DeviceFingerprint" Title="Fingerprint" />
+        <RadzenDataGridColumn TItem="DeviceListItemDto" Property="UserName" Title="Machine user" />
+        <RadzenDataGridColumn TItem="DeviceListItemDto" Title="License">
+            <Template Context="data">
+                @if (data.Id == _activeDeviceId)
+                {
+                    <RadzenBadge BadgeStyle="BadgeStyle.Success" Text="Active" />
+                }
+                else
+                {
+                    <RadzenBadge BadgeStyle="BadgeStyle.Light" Text="Not activated" />
+                }
+            </Template>
+        </RadzenDataGridColumn>
+        <RadzenDataGridColumn TItem="DeviceListItemDto" Property="RegistrationDate" Title="Registered" FormatString="{0:yyyy-MM-dd}" />
+        <RadzenDataGridColumn TItem="DeviceListItemDto" Title="" Sortable="false" Filterable="false" Width="140px">
+            <Template Context="data">
+                @if (data.Id == _activeDeviceId)
+                {
+                    <RadzenButton Text="Deactivate" ButtonStyle="ButtonStyle.Warning" Size="ButtonSize.Small" Click="@(() => DeactivateAsync(data.Id))" />
+                }
+                else
+                {
+                    <RadzenButton Text="Activate" ButtonStyle="ButtonStyle.Primary" Size="ButtonSize.Small"
+                                  Disabled="@(_licenseId is null)" Click="@(() => ActivateAsync(data.Id))" />
+                }
+            </Template>
+        </RadzenDataGridColumn>
+    </Columns>
+</RadzenDataGrid>
+
+@code {
+    [CascadingParameter]
+    private Task<Microsoft.AspNetCore.Components.Authorization.AuthenticationState>? AuthStateTask { get; set; }
+
+    private Guid _customerId;
+    private Guid _userId;
+    private List<DeviceListItemDto> _items = [];
+    private bool _showForm;
+    private RegisterDeviceFormModel _formModel = new();
+    private Guid? _licenseId;
+    private Guid? _activeDeviceId;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var authState = await AuthStateTask!;
+        _customerId = CurrentUserClaims.GetCustomerId(authState.User)!.Value;
+        _userId = CurrentUserClaims.GetUserId(authState.User);
+
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var devicesResult = await Mediator.Send(new ListDevicesQuery(_customerId, null, 0, 100));
+        _items = devicesResult.Value?.Items ?? [];
+
+        var dashboardResult = await Mediator.Send(new GetCustomerDashboardQuery(_customerId));
+        if (dashboardResult.IsSuccess)
+        {
+            _licenseId = dashboardResult.Value!.LicenseId;
+            _activeDeviceId = dashboardResult.Value.ActiveDeviceId;
+        }
+    }
+
+    private async Task OnRegisterSubmit(RegisterDeviceFormModel model)
+    {
+        var result = await Mediator.Send(new RegisterDeviceCommand(_customerId, model.DeviceFingerprint, model.DeviceName, model.UserName, _userId));
+
+        if (result.IsSuccess)
+        {
+            _showForm = false;
+            _formModel = new RegisterDeviceFormModel();
+            await LoadAsync();
+            NotificationService.Notify(new NotificationMessage { Severity = NotificationSeverity.Success, Summary = "Device registered" });
+        }
+        else
+        {
+            NotificationService.Notify(new NotificationMessage { Severity = NotificationSeverity.Error, Summary = "Registration failed", Detail = result.ErrorMessage ?? string.Empty });
+        }
+    }
+
+    private async Task ActivateAsync(Guid deviceId)
+    {
+        var result = await Mediator.Send(new ActivateLicenseOnDeviceCommand(_licenseId!.Value, deviceId, _userId));
+        if (result.IsSuccess)
+        {
+            await LoadAsync();
+            NotificationService.Notify(new NotificationMessage { Severity = NotificationSeverity.Success, Summary = "Device activated" });
+        }
+        else
+        {
+            NotificationService.Notify(new NotificationMessage { Severity = NotificationSeverity.Error, Summary = "Activation failed", Detail = result.ErrorMessage ?? string.Empty });
+        }
+    }
+
+    private async Task DeactivateAsync(Guid deviceId)
+    {
+        var result = await Mediator.Send(new DeactivateLicenseOnDeviceCommand(_licenseId!.Value, deviceId, _userId, ForcedByAdmin: false));
+        if (result.IsSuccess)
+        {
+            await LoadAsync();
+            NotificationService.Notify(new NotificationMessage { Severity = NotificationSeverity.Success, Summary = "Device deactivated" });
+        }
+        else
+        {
+            NotificationService.Notify(new NotificationMessage { Severity = NotificationSeverity.Error, Summary = "Deactivation failed", Detail = result.ErrorMessage ?? string.Empty });
+        }
+    }
+
+    public class RegisterDeviceFormModel
+    {
+        public string DeviceFingerprint { get; set; } = string.Empty;
+        public string? DeviceName { get; set; }
+        public string? UserName { get; set; }
+    }
+}
