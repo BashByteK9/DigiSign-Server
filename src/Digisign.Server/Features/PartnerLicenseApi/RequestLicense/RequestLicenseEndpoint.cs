@@ -20,11 +20,12 @@ public sealed record RequestLicenseResponse(string LicenseKey, string CustomerCo
 // (PendingApproval, shown on /admin/licenses) as RegisterCustomer, but with no portal user or password. The PC
 // that asked is saved as a Device, and the licence key is returned so the app can poll /license-status/.
 // Authenticated with the same X-Api-Key as /license-status/.
-// BankWiSE keys and customer codes start with "BW-" (website/DigiSign ones with "LIC-"/"CUS-"): they stand out on
-// /admin/licenses, and BankWiSE accepts only "BW-" keys, so a DigiSign key never unlocks BankWiSE.
+// The product is the BankWiSE edition, and BankWiSE keys and customer codes start with it (website/DigiSign ones
+// with "LIC-"/"CUS-"): "BWES-" for an employee society, "BWCS-" for a credit society. They stand out on
+// /admin/licenses, and BankWiSE accepts only these keys, so a DigiSign key never unlocks BankWiSE.
 public sealed class RequestLicenseEndpoint : IEndpoint
 {
-    private const string Prefix = "BW-";
+    private static readonly string[] Products = ["BWES", "BWCS"];
 
     public void MapEndpoint(IEndpointRouteBuilder app)
     {
@@ -42,9 +43,15 @@ public sealed class RequestLicenseEndpoint : IEndpoint
                 return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Name, a valid email and the device id are required.");
             }
 
+            var product = dto.Product?.Trim().ToUpperInvariant();
+            if (!Products.Contains(product))
+            {
+                return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Choose the society type: BWES (employee society) or BWCS (credit society).");
+            }
+
+            var prefix = product + "-";
             var email = dto.Email.Trim().ToLowerInvariant();
             var deviceId = dto.DeviceId.Trim();
-            var product = string.IsNullOrWhiteSpace(dto.Product) ? "app" : dto.Product.Trim();
 
             // The same PC sending the same registration again (e.g. after a network error) gets its key back
             var existing = await db.Licenses
@@ -82,7 +89,7 @@ public sealed class RequestLicenseEndpoint : IEndpoint
             {
                 Id = Guid.NewGuid(),
                 CompanyId = company.Id,
-                CustomerCode = (Prefix + Guid.NewGuid().ToString("N")[..8]).ToUpperInvariant(),     // BW-1A2B3C4D
+                CustomerCode = (prefix + Guid.NewGuid().ToString("N")[..8]).ToUpperInvariant(),     // BWES-1A2B3C4D
                 Status = CustomerStatus.Active,
                 Created = now
             };
@@ -90,7 +97,7 @@ public sealed class RequestLicenseEndpoint : IEndpoint
             {
                 Id = Guid.NewGuid(),
                 CustomerId = customer.Id,
-                LicenseKeyValue = (Prefix + Guid.NewGuid().ToString("N")[..12]).ToUpperInvariant(), // BW-8F2A1C9D4E7B
+                LicenseKeyValue = (prefix + Guid.NewGuid().ToString("N")[..12]).ToUpperInvariant(), // BWCS-8F2A1C9D4E7B
                 // as in RegisterCustomer: the real dates are set when an admin approves
                 Status = LicenseStatus.PendingApproval,
                 StartDate = today,
